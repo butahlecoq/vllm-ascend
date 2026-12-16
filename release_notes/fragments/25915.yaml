@@ -1,0 +1,8 @@
+pr: 25915
+entries:
+  - category: feature
+    text: >-
+      Users can opt into experimental eager FP32 small-K sampling on A2, A3 and A5
+      with `--additional-config '{"enable_small_k_filter": true}'` to avoid full
+      sorting on eligible 248,320-token vocabularies. The default is unchanged.
+      A host status check and full-batch retry can increase latency.

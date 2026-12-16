@@ -11,8 +11,8 @@ _MAX_COUNT = 31
 def moon_or_stock(logits, k, p, stock, *, batch_invariant: bool, mask_value=float("-inf"), has_topp_only_rows=True):
     """Retry the full batch on original logits on the enabled NPU route.
 
-    Pass the registered apply_top_k_top_p as stock. The private NPU helper
-    lacks the mask_value argument required for custom fills.
+    Pass the stock filter directly, not the registered dispatcher: a decline
+    must not retry Moon. The stock filter also handles custom fills.
     """
 
     def fallback():

@@ -4,7 +4,11 @@ Moon scans 248,320 FP32 logits per row using 32 lanes. Each lane retains 32 scor
 
 ## Calling and retrying
 
-On the enabled NPU route, call `moon_or_stock(logits, k, p, apply_top_k_top_p, batch_invariant=batch_invariant)`. Pass the registered `apply_top_k_top_p` from `vllm_ascend.worker.v2.sample.apply_top_k_top_p`. Its private NPU helper does not accept `mask_value`. This experimental entry leaves default routing unchanged. The CMake extension targets A2 and A3. The 950PR measurements below use the standalone build.
+Use `--additional-config '{"enable_small_k_filter": true}'` to opt in on A2, A3 or A5.
+The registered `apply_top_k_top_p` passes the stock implementation directly to
+`moon_or_stock` so a retry cannot re-enter the dispatcher. The default is off.
+On A5 the direct kernel library contains only Moon and the SoC guard. The 950PR
+measurements below use the standalone build, not the packaged extension.
 
 The eager entry checks contiguous FP32 scores, int32 K, optional FP32 P, device, alignment and batch 1–128. Inputs must be finite or negative infinity. Compilation, TorchScript tracing, FX `make_fx` tracing, graph capture, custom fills, standalone Top-P, batch-invariant execution, missing extensions and unsupported metadata use stock directly.
 

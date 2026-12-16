@@ -1,7 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 
+from unittest.mock import patch
+
 import pytest
 import torch
+import torch_npu
 
 from tests.e2e.pull_request.one_card.model_runner_v2.utils import fp32_boundary_inputs
 from vllm_ascend.utils import AscendDeviceType, bootstrap_custom_op_env, get_ascend_device_type
@@ -59,6 +62,24 @@ def test_filter_and_retry(moon, rows, case):
     assert_same_bits(out, ref)
     assert torch.equal(x.cpu(), original.cpu())
     assert calls == ([] if case in ("combined", "k_only") else [x.data_ptr()])
+
+
+def test_registered_dispatch(moon):
+    x, k, p = inputs(8)
+    original = x.clone()
+    stock = torch_npu.npu_top_k_top_p
+    with (
+        patch("vllm_ascend.worker.v2.sample.apply_top_k_top_p.small_k_filter_enabled", return_value=True),
+        patch.object(torch_npu, "npu_top_k_top_p", wraps=stock) as retry,
+    ):
+        assert_same_bits(apply_top_k_top_p(x, k, p), stock(original.clone(), k=k, p=p))
+        retry.assert_not_called()
+        x[0].zero_()
+        original[0].zero_()
+        assert_same_bits(apply_top_k_top_p(x, k, p), stock(original.clone(), k=k, p=p))
+        retry.assert_called_once()
+        assert retry.call_args.args[0] is x
+        assert_same_bits(x, original)
 
 
 def test_tied_boundary(moon):

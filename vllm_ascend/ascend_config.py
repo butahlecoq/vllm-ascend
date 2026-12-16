@@ -887,6 +887,8 @@ class AscendConfig:
     # addition to with_modules. Off by default because of its time overhead;
     # only takes effect when profiler_config.torch_profiler_with_stack is true.
     torch_npu_profiler_with_stack: bool = False
+    # Moon reads one batch status on the host. Keep eager sampling opt-in.
+    enable_small_k_filter: bool = False
     enable_transpose_kv_cache_by_block: bool = True
     weight_nz_mode: int = 1
     fp8_mode: Literal["mxfp8", "native"] = "mxfp8"
@@ -2435,6 +2437,11 @@ def clear_ascend_config():
     from vllm_ascend.utils import clear_enable_sp
 
     clear_enable_sp()
+
+
+def small_k_filter_enabled() -> bool:
+    """Sampler overrides can also run outside an initialized engine."""
+    return _ASCEND_CONFIG is not None and _ASCEND_CONFIG.enable_small_k_filter
 
 
 def get_ascend_config():

@@ -73,6 +73,7 @@ The following table lists additional configuration options available in vLLM Asc
 | `enable_pcp_o_proj_weight_sharding` | bool | `True` | Whether PCP shards O-projection weights across the PCP group. This option controls SFA-PCP `o_proj` and DSA-PCP two-stage O-projection (`wo_a`/`wo_b`). If the weight method or PCP partition does not support sharding, the option is disabled with a warning. Set it to `false` at server startup to disable sharding. Other attention backends do not use this option. |
 | `enable_pcp_embedding_lmhead_weight_sharding` | bool | `True` | Whether PCP shards embedding and LM Head weights across PCP ranks inside each TP shard. This option is enabled by default, takes effect when PCP size is greater than 1, and is incompatible with batch-sharded sampling (`enable_batch_sharded_sampling`) and fine-grained TP for these modules. |
 | `rejection_sampler_config`          | dict | `{}`    | Configures entropy verification for speculative decoding. |
+| `enable_small_k_filter`             | bool | `false` | Experimentally enable Moon for eager FP32 sampling with a 248,320-token vocabulary. |
 | `multistream_dsv4_dsa_overlap`      | bool | `True`  | Whether to enable DSA multi-stream overlap for DeepSeek V4. For PCP batches with global prefill, this option controls overlap of local Q projection with global cache preparation on nonempty query shards. Set it to `false` to run these operations serially.  |
 | `engram_config` | dict | `None` | Engram storage options with an optional `embedded_pool` or `standalone_pool`. Without either pool, preserve the existing local storage path. See <a href="#engram_config">engram_config</a>. |
 | `rl_config`                        | dict | `{}`    | One-click RL mode configuration. See <a href="#rl_config">rl_config</a> for all fields, the two deployment modes, usage examples, and the migration guide. |
@@ -357,6 +358,20 @@ For deployment requirements, tuning, and diagnostics, see the
 | `long_req_block_threshold` | int | `700` | In dynamic mode, a newly added request above this block count activates balancing. The default threshold corresponds to approximately 89,600 tokens when `block_size=128`. |
 | `dynamic_max_step` | int | `256` | Stop dynamic balancing after this many active steps without another newly added long request. |
 | `enable_diagnostics` | bool | `False` | Enable verbose logs for feature validation and debugging only. It is disabled by default and should remain disabled in production. |
+
+**enable_small_k_filter**
+
+Use `--additional-config '{"enable_small_k_filter": true}'` or
+`LLM(..., additional_config={"enable_small_k_filter": True})` to try Moon on
+A2, A3 or A5. The eager NPU filter can avoid sorting the full vocabulary for
+contiguous FP32 logits with 248,320 columns, 1–128 rows and int32 Top-K
+values from 1 to 31. Top-P is optional. Graph capture, batch-invariant mode,
+custom mask values and standalone Top-P use the existing filter.
+
+Moon reads one status buffer on the host per attempted batch. If any row
+cannot be certified (for example, many tokens tie at the cutoff), the existing
+filter recomputes the entire batch. This can increase latency. Compare your
+workload with the default before enabling it in production.
 
 **rejection_sampler_config**
 

@@ -1,8 +1,11 @@
 import torch
 import torch_npu
+from vllm import envs
 from vllm.v1.sample.ops.topk_topp_sampler import apply_top_k_top_p_pytorch
 
+from vllm_ascend.ascend_config import small_k_filter_enabled
 from vllm_ascend.device.hardware_profile import HardwareCapability, get_current_hardware_profile
+from vllm_ascend.worker.v2.sample.moon import moon_or_stock
 
 _USE_NPU_TOP_K_TOP_P = get_current_hardware_profile().supports(HardwareCapability.NPU_TOP_K_TOP_P)
 
@@ -40,7 +43,28 @@ def apply_top_k_top_p(
     mask_value: float = float("-inf"),
     has_topp_only_rows: bool = True,
 ) -> torch.Tensor:
-    """Registered entry: mirror upstream's signature, honor ``mask_value``.
+    """Registered entry. Recovery must bypass this dispatcher to avoid re-entering Moon."""
+    if _USE_NPU_TOP_K_TOP_P and k is not None and small_k_filter_enabled():
+        return moon_or_stock(
+            logits,
+            k,
+            p,
+            _stock_filter,
+            batch_invariant=envs.VLLM_BATCH_INVARIANT,
+            mask_value=mask_value,
+            has_topp_only_rows=has_topp_only_rows,
+        )
+    return _stock_filter(logits, k, p, mask_value, has_topp_only_rows)
+
+
+def _stock_filter(
+    logits: torch.Tensor,
+    k: torch.Tensor | None,
+    p: torch.Tensor | None,
+    mask_value: float = float("-inf"),
+    has_topp_only_rows: bool = True,
+) -> torch.Tensor:
+    """Mirror upstream's signature, honor ``mask_value``.
 
     The registered name sits on upstream's defining module, so callers
     following upstream's documented signature must bind correctly: both

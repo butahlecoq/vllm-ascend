@@ -8,6 +8,8 @@ from unittest.mock import Mock, patch
 import torch
 from torch.fx.experimental.proxy_tensor import make_fx
 
+import vllm_ascend.worker.v2.sample.apply_top_k_top_p as sampler
+from vllm_ascend.ascend_config import AscendConfig
 from vllm_ascend.worker.v2.sample.moon import moon_or_stock
 
 
@@ -35,6 +37,28 @@ class TestMoon(TestCase):
             patcher = patch.object(target, name, value, create=True)
             patcher.start()
             self.addCleanup(patcher.stop)
+
+    def test_registered_dispatch(self):
+        candidate = object()
+        self.op.return_value = candidate, torch.ones(16, dtype=torch.int32)
+        config = AscendConfig(sparse_kv_offload_config=None)
+        with (
+            patch("vllm_ascend.ascend_config._ASCEND_CONFIG", config),
+            patch.object(sampler, "_USE_NPU_TOP_K_TOP_P", True),
+            patch.object(sampler, "envs", SimpleNamespace(VLLM_BATCH_INVARIANT=False)),
+            patch.object(sampler.torch_npu, "npu_top_k_top_p", self.stock),
+        ):
+            self.assertIs(sampler.apply_top_k_top_p(*self.args), self.stock.return_value)
+            self.op.assert_not_called()
+            config.enable_small_k_filter = True
+            self.assertIs(sampler.apply_top_k_top_p(*self.args), candidate)
+            self.stock.reset_mock()
+            self.op.reset_mock()
+            self.op.return_value = candidate, torch.tensor([1] * 8 + [0] * 8)
+            self.assertIs(sampler.apply_top_k_top_p(*self.args), self.stock.return_value)
+            self.op.assert_called_once()
+            x, k, p = self.args
+            self.stock.assert_called_once_with(x, k=k, p=p)
 
     def test_batch_status(self):
         cases = (
