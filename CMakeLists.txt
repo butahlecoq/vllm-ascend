@@ -49,36 +49,33 @@ endif()
 
 include(${ASCENDC_CMAKE_DIR}/ascendc.cmake)
 
-file(GLOB KERNEL_FILES
-${CMAKE_CURRENT_SOURCE_DIR}/csrc/kernels/*.cpp)
-
-set(VLLM_ASCEND_CUSTOM_OP
-    ${KERNEL_FILES}
-)
-if(SOC_VERSION MATCHES "ascend910b|ascend910_93")
+# A5 builds only Moon. The other direct kernels remain disabled on A5.
+if(NOT SOC_VERSION MATCHES "ascend950")
+    file(GLOB VLLM_ASCEND_CUSTOM_OP ${CMAKE_CURRENT_SOURCE_DIR}/csrc/kernels/*.cpp)
+endif()
+if(SOC_VERSION MATCHES "ascend910b|ascend910_93|ascend950")
+    set(BUILD_MOON_FILTER ON)
     list(APPEND VLLM_ASCEND_CUSTOM_OP ${CMAKE_CURRENT_SOURCE_DIR}/csrc/kernels/sampling/small_k.cpp)
 endif()
 
+ascendc_library(vllm_ascend_kernels SHARED ${VLLM_ASCEND_CUSTOM_OP})
 if(SOC_VERSION MATCHES "ascend950")
-    message(STATUS "Hardware ${SOC_VERSION} detected: skip vllm_ascend_kernels compile")
-else()
-    ascendc_library(vllm_ascend_kernels SHARED
-        ${VLLM_ASCEND_CUSTOM_OP}
-    )
+    # The A5 launch stubs use profiling APIs even outside a profiling session.
+    target_link_libraries(vllm_ascend_kernels PRIVATE runtime profapi)
+endif()
+if(SOC_VERSION MATCHES "ascend310p.*")
     # Let the LoRA kernels see the 310P platform so the bf16 branch is compiled
     # out consistently in both the host and device passes (310P has no bf16
     # vector support; the Python side already falls back to torch ops).
     # ascendc_library forwards compile definitions from the internal
     # "${target}_interface" target to its external device/host projects, so the
     # definition must be attached there instead of to the library target.
-    if(SOC_VERSION MATCHES "ascend310p.*")
-        target_compile_definitions(vllm_ascend_kernels_interface PRIVATE ASCEND_PLATFORM_310P)
-        # The legacy host project does not receive DEFINITIONS from its parent;
-        # it only reads HOST_COMPILE_OPTIONS from the interface target, so the
-        # macro has to go through that channel for the host pass as well.
-        set_target_properties(vllm_ascend_kernels_interface PROPERTIES
-            HOST_COMPILE_OPTIONS "-DASCEND_PLATFORM_310P")
-    endif()
+    target_compile_definitions(vllm_ascend_kernels_interface PRIVATE ASCEND_PLATFORM_310P)
+    # The legacy host project does not receive DEFINITIONS from its parent;
+    # it only reads HOST_COMPILE_OPTIONS from the interface target, so the
+    # macro has to go through that channel for the host pass as well.
+    set_target_properties(vllm_ascend_kernels_interface PROPERTIES
+        HOST_COMPILE_OPTIONS "-DASCEND_PLATFORM_310P")
 endif()
 
 message("TORCH_NPU_PATH is ${TORCH_NPU_PATH}")
@@ -116,7 +113,7 @@ set(
 )
 
 pybind11_add_module(vllm_ascend_C ${VLLM_ASCEND_SRC})
-if(SOC_VERSION MATCHES "ascend910b|ascend910_93")
+if(BUILD_MOON_FILTER)
     target_sources(vllm_ascend_C PRIVATE csrc/sampling/small_k.cpp)
 endif()
 if(SOC_VERSION MATCHES "ascend910_93.*")
@@ -236,20 +233,7 @@ set(VLLM_ASCEND_C_COMMON_LIBS
   opapi
 )
 
-if(SOC_VERSION MATCHES "ascend950")
-  target_link_libraries(
-    vllm_ascend_C
-    PUBLIC
-    ${VLLM_ASCEND_C_COMMON_LIBS}
-  )
-else()
-  target_link_libraries(
-    vllm_ascend_C
-    PUBLIC
-    vllm_ascend_kernels
-    ${VLLM_ASCEND_C_COMMON_LIBS}
-  )
-endif()
+target_link_libraries(vllm_ascend_C PUBLIC vllm_ascend_kernels ${VLLM_ASCEND_C_COMMON_LIBS})
 
 target_link_options(vllm_ascend_C PRIVATE "-Wl,-rpath,$ORIGIN:$ORIGIN/lib:$ORIGIN/_cann_ops_custom/vendors/custom_transformer/op_api/lib")
 
@@ -291,8 +275,4 @@ if(EXISTS "${ASCEND_HOME_PATH}/include/hixl/hixl.h")
   endif()
 endif()
 
-if(SOC_VERSION MATCHES "ascend950")
-  install(TARGETS vllm_ascend_C DESTINATION ${VLLM_ASCEND_INSTALL_PATH})
-else()
-  install(TARGETS vllm_ascend_C vllm_ascend_kernels DESTINATION ${VLLM_ASCEND_INSTALL_PATH})
-endif()
+install(TARGETS vllm_ascend_C vllm_ascend_kernels DESTINATION ${VLLM_ASCEND_INSTALL_PATH})
